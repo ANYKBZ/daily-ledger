@@ -18,6 +18,8 @@ class LedgerController extends ChangeNotifier {
   List<LedgerTransaction> get transactions => _transactions;
 
   bool _isLoading = false;
+  int _request = 0;
+  bool _disposed = false;
   bool get isLoading => _isLoading;
 
   MonthlySummary get summary => MonthlySummary.fromTransactions(_transactions);
@@ -32,11 +34,18 @@ class LedgerController extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    final request = ++_request;
     _isLoading = true;
     notifyListeners();
-    _transactions = await repository.transactionsForMonth(_selectedMonth);
-    _isLoading = false;
-    notifyListeners();
+    try {
+      final rows = await repository.transactionsForMonth(_selectedMonth);
+      if (request == _request) _transactions = rows;
+    } finally {
+      if (!_disposed && request == _request) {
+        _isLoading = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> selectMonth(DateTime month) async {
@@ -103,8 +112,13 @@ class LedgerController extends ChangeNotifier {
       throw ArgumentError('Cannot delete a transaction without id');
     }
     _transactions = _transactions.where((item) => item.id != id).toList();
+    final deletion = repository.delete(id);
     notifyListeners();
-    await repository.delete(id);
+    try {
+      await deletion;
+    } finally {
+      if (!_disposed) await load();
+    }
     return transaction;
   }
 
@@ -120,6 +134,7 @@ class LedgerController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     repository.close();
     super.dispose();
   }

@@ -5,6 +5,27 @@ class InMemoryLedgerRepository implements LedgerRepository {
   final List<LedgerTransaction> items = [];
   int _nextId = 1;
 
+  String? preferences;
+
+  @override
+  Future<String?> readPreferences() async => preferences;
+
+  @override
+  Future<void> writePreferences(String value) async => preferences = value;
+
+  @override
+  Future<List<LedgerTransaction>> allTransactions() async => List.of(items);
+
+  @override
+  Future<bool> importIntoEmptyLedger(List<LedgerTransaction> rows) async {
+    if (items.isNotEmpty) return false;
+    items.addAll(rows);
+    for (final row in rows) {
+      if (row.id! >= _nextId) _nextId = row.id! + 1;
+    }
+    return true;
+  }
+
   @override
   Future<List<LedgerTransaction>> transactionsForMonth(DateTime month) async {
     final result = items.where(

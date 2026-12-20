@@ -5,6 +5,11 @@ import '../core/formatters.dart';
 import '../models/ledger_transaction.dart';
 
 abstract interface class LedgerRepository {
+  Future<List<LedgerTransaction>> allTransactions();
+  Future<bool> importIntoEmptyLedger(List<LedgerTransaction> rows);
+  Future<String?> readPreferences();
+  Future<void> writePreferences(String value);
+
   Future<List<LedgerTransaction>> transactionsForMonth(DateTime month);
 
   Future<LedgerTransaction> insert(LedgerTransaction transaction);
@@ -26,21 +31,24 @@ class SqfliteLedgerRepository implements LedgerRepository {
 
   final DatabaseFactory _databaseFactory;
   final String? databasePath;
-  Database? _database;
+  Future<Database>? _database;
 
-  Future<Database> get _db async {
-    final existing = _database;
-    if (existing != null) return existing;
+  Future<Database> get _db => _database ??= _open();
 
+  Future<Database> _open() async {
     final path =
         databasePath ??
         p.join(await _databaseFactory.getDatabasesPath(), 'daily_ledger.db');
     final database = await _databaseFactory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
+        onUpgrade: (db, oldVersion, newVersion) async {
+          if (oldVersion < 2) await _createPreferences(db);
+        },
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, version) async {
+          await _createPreferences(db);
           await db.execute('''
             CREATE TABLE ledger_transactions (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,8 +69,53 @@ class SqfliteLedgerRepository implements LedgerRepository {
         },
       ),
     );
-    _database = database;
     return database;
+  }
+
+  static Future<void> _createPreferences(Database db) => db.execute(
+    'CREATE TABLE preferences (id INTEGER PRIMARY KEY, value TEXT NOT NULL)',
+  );
+
+  @override
+  Future<String?> readPreferences() async {
+    final rows = await (await _db).query('preferences', where: 'id = 1');
+    return rows.firstOrNull?['value'] as String?;
+  }
+
+  @override
+  Future<void> writePreferences(String value) async {
+    await (await _db).insert('preferences', {
+      'id': 1,
+      'value': value,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  @override
+  Future<List<LedgerTransaction>> allTransactions() async {
+    final rows = await (await _db).query(
+      'ledger_transactions',
+      orderBy: 'transaction_date DESC, created_at DESC',
+    );
+    return rows.map(LedgerTransaction.fromMap).toList(growable: false);
+  }
+
+  @override
+  Future<bool> importIntoEmptyLedger(List<LedgerTransaction> rows) async {
+    return (await _db).transaction((txn) async {
+      if ((await txn.query(
+        'ledger_transactions',
+        columns: ['id'],
+        limit: 1,
+      )).isNotEmpty) {
+        return false;
+      }
+      final batch = txn.batch();
+      for (final row in rows) {
+        batch.insert('ledger_transactions', row.toMap());
+      }
+      await batch.commit(noResult: true);
+      return true;
+    });
   }
 
   @override
@@ -121,7 +174,7 @@ class SqfliteLedgerRepository implements LedgerRepository {
 
   @override
   Future<void> close() async {
-    await _database?.close();
+    await (await _database)?.close();
     _database = null;
   }
 }
