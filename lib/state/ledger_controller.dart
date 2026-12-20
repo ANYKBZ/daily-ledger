@@ -21,6 +21,8 @@ class LedgerController extends ChangeNotifier {
   int _request = 0;
   bool _disposed = false;
   bool get isLoading => _isLoading;
+  bool _loadFailed = false;
+  bool get loadFailed => _loadFailed;
 
   MonthlySummary get summary => MonthlySummary.fromTransactions(_transactions);
 
@@ -33,13 +35,21 @@ class LedgerController extends ChangeNotifier {
     return grouped;
   }
 
-  Future<void> load() async {
+  Future<void> load({bool propagateError = false}) async {
+    if (_disposed) return;
     final request = ++_request;
     _isLoading = true;
+    _loadFailed = false;
     notifyListeners();
     try {
       final rows = await repository.transactionsForMonth(_selectedMonth);
       if (request == _request) _transactions = rows;
+    } catch (_) {
+      if (_disposed || request != _request) return;
+      // A failed read must not turn a committed add/delete into a failed write.
+      _transactions = const [];
+      _loadFailed = true;
+      if (propagateError) rethrow;
     } finally {
       if (!_disposed && request == _request) {
         _isLoading = false;

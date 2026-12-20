@@ -95,64 +95,70 @@ void main() {
     }
   });
 
-  test(
-    'v1 upgrades once; concurrent startup reads preserve all fields and month boundaries',
-    () async {
-      await _seedVersionOne(path);
+  test('v1 upgrades once; concurrent startup reads preserve all fields and month boundaries', () async {
+    await _seedVersionOne(path);
 
-      for (var launch = 0; launch < 2; launch++) {
-        final (preferences, rows, previous, current) = await (
-          repository.readPreferences(),
-          repository.allTransactions(),
-          repository.transactionsForMonth(DateTime(2025, 12, 10)),
-          repository.transactionsForMonth(DateTime(2026, 1, 28)),
-        ).wait;
-        expect(preferences, launch == 0 ? null : '{"theme":"dark"}');
-        expect(rows.map((e) => e.toMap()), [_january, _december]);
-        expect(previous.single.toMap(), _december);
-        expect(current.single.toMap(), _january);
-        expect(
-          await repository.transactionsForMonth(DateTime(2026, 2)),
-          isEmpty,
-        );
-
-        if (launch == 0) {
-          await repository.writePreferences('{"theme":"light"}');
-          await repository.writePreferences('{"theme":"dark"}');
-        }
-        await repository.close();
-        repository = openRepository();
-      }
-
-      final db = await databaseFactoryFfi.openDatabase(path);
-      try {
-        expect(await db.getVersion(), 2);
-        expect(await db.query('preferences'), [
-          {'id': 1, 'value': '{"theme":"dark"}'},
-        ]);
-      } finally {
-        await db.close();
-      }
-    },
-  );
-
-  test(
-    'empty ledger imports once; reopening preserves ids, preferences and sequence',
-    () async {
-      await repository.writePreferences('{"locale":"zh"}');
-      expect(
-        await repository.importIntoEmptyLedger([december, january]),
-        isTrue,
-      );
-      await repository.close();
-
-      final other = december.copyWith(id: 50, amountCents: 999);
-      expect(await repository.importIntoEmptyLedger([other]), isFalse);
-      expect(await repository.readPreferences(), '{"locale":"zh"}');
-      final rows = await repository.allTransactions();
+    for (var launch = 0; launch < 2; launch++) {
+      final (preferences, rows, previous, current) = await (
+        repository.readPreferences(),
+        repository.allTransactions(),
+        repository.transactionsForMonth(DateTime(2025, 12, 10)),
+        repository.transactionsForMonth(DateTime(2026, 1, 28)),
+      ).wait;
+      expect(preferences, launch == 0 ? null : '{"theme":"dark"}');
       expect(rows.map((e) => e.toMap()), [_january, _december]);
-      final inserted = await repository.insert(other);
-      expect(inserted.id, 42);
+      expect(previous.single.toMap(), _december);
+      expect(current.single.toMap(), _january);
+      expect(await repository.transactionsForMonth(DateTime(2026, 2)), isEmpty);
+
+      if (launch == 0) {
+        await repository.writePreferences('{"theme":"light"}');
+        await repository.writePreferences('{"theme":"dark"}');
+      }
+      await repository.close();
+      repository = openRepository();
+    }
+
+    final db = await databaseFactoryFfi.openDatabase(path);
+    try {
+      expect(await db.getVersion(), 2);
+      expect(await db.query('preferences'), [
+        {'id': 1, 'value': '{"theme":"dark"}'},
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test('empty ledger imports once; reopening preserves ids, preferences and sequence', () async {
+    await repository.writePreferences('{"locale":"zh"}');
+    expect(await repository.importIntoEmptyLedger([december, january]), isTrue);
+    await repository.close();
+
+    final other = december.copyWith(id: 50, amountCents: 999);
+    expect(await repository.importIntoEmptyLedger([other]), isFalse);
+    expect(await repository.readPreferences(), '{"locale":"zh"}');
+    final rows = await repository.allTransactions();
+    expect(rows.map((e) => e.toMap()), [_january, _december]);
+    final inserted = await repository.insert(other);
+    expect(inserted.id, 42);
+  });
+
+  test(
+    'a stale undo cannot overwrite an imported row with the same ID',
+    () async {
+      final old = await repository.insert(december);
+      await repository.delete(old.id!);
+      final replacement = january.copyWith(id: old.id);
+      expect(await repository.importIntoEmptyLedger([replacement]), isTrue);
+      await expectLater(
+        repository.restore(old),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(
+        (await repository.allTransactions()).single.toMap(),
+        replacement.toMap(),
+      );
     },
   );
 

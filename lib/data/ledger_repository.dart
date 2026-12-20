@@ -33,7 +33,12 @@ class SqfliteLedgerRepository implements LedgerRepository {
   final String? databasePath;
   Future<Database>? _database;
 
-  Future<Database> get _db => _database ??= _open();
+  Future<Database> get _db =>
+      _database ??= _open().catchError((Object error, StackTrace trace) {
+        // A transient open error must not poison the next user-initiated retry.
+        _database = null;
+        Error.throwWithStackTrace(error, trace);
+      });
 
   Future<Database> _open() async {
     final path =
@@ -168,7 +173,8 @@ class SqfliteLedgerRepository implements LedgerRepository {
     await (await _db).insert(
       'ledger_transactions',
       transaction.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      // A late undo must never overwrite a row imported from a backup.
+      conflictAlgorithm: ConflictAlgorithm.abort,
     );
   }
 
