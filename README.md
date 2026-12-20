@@ -1,74 +1,43 @@
 # 收支本 / Daily Ledger
 
-一款简洁、温和、设备本地优先的个人收支记录应用。使用 Flutter 构建，支持简体中文和英文。
+一个以本机存储为主的 Flutter 个人账本，支持简体中文、英文、浅色与深色模式。打开即记账，右上角齿轮进入设置。
 
-A calm, local-first personal income and expense tracker built with Flutter. The interface supports Simplified Chinese and English.
+A local-first Flutter ledger in Simplified Chinese and English. It opens on the entry pad; the gear on each main page opens settings.
 
-## 视觉设计 / Visual design
+## 使用 / Features
 
-界面采用现代记账应用常见的快速录入、大金额焦点、圆角数据卡、分类图标和月度圆环图结构，并加入原创的紫金“比赛夜”主题。球场线条、8/24 徽章和黑曼巴动势表达专注精神，但不使用 NBA、湖人官方标识或科比肖像。
+- [记账 / Entry](lib/pages/entry_page.dart)：美元收支、五类支出、日期和备注。相机及相册仅提供小票预览与手工录入，不做 OCR。Record USD income or expenses with a date, category and optional note. Receipt previews are temporary.
+- [Muse](lib/pages/muse_page.dart)：在设置中允许「Muse 本机统计」后，可以问“这个月餐饮花了多少？”或“和上个月比呢？”。这是本地计算。普通联网聊天须另配[私人代理](server/README.md)。Opt in to on-device monthly totals. For online chat, configure a trusted HTTPS proxy under Muse → +. No live service or credentials are included.
+- [报告 / Reports](lib/pages/report_page.dart)：按日、月、年浏览收支与结余，点进明细查看分类、编辑或左滑删除并撤销。Review daily, monthly or annual totals, trends and categories. Drill down to edit, delete or undo.
+- [设置 / Settings](lib/pages/settings_page.dart)：外观、主题色、字体、字号、语言、明细显示货币和 Muse 权限。iOS 还提供应用锁、每日提醒、CSV 导出与 JSON 备份恢复。Choose a theme, type size, language and display currency. iOS also offers device authentication, reminders, export and restore.
 
-The interface combines the quick-entry, amount-first, card-based structure common to modern finance apps with an original purple-and-gold game-night theme. Court lines, an 8/24 badge, and mamba-inspired motion cues express focus without using NBA or Lakers marks or Kobe Bryant's likeness.
+## 数据与隐私 / Data and privacy
 
-原创图标源文件位于 `assets/branding/mamba-ledger-icon-v1.png`。
+SQLite 存储整数美分和本地日历日期。数据库升级保留已有账目。JSON 仅包含账目，最大 16 MiB，只能恢复到空账本。CSV 仅用于查阅。两种导出文件都包含备注且未加密，请妥善保管。应用锁是访问控制，不是数据库加密。
 
-## 第一版功能 / Version 1
+SQLite stores integer cents and local calendar dates. Only an empty ledger can import a JSON backup (16 MiB maximum). CSV is for viewing. Both formats contain notes in plain text. The app lock controls access; it does not encrypt the database.
 
-- 手动记录美元收入和支出
-- 餐饮、交通、购物、住房、其他五类支出
-- 按日期分组的月度明细
-- 明细金额一键切换美元/人民币显示（Frankfurter 最新官方参考汇率）
-- 编辑、左滑删除与撤销
-- 月度收入、支出、结余和支出分类圆环图
-- 相机与相册小票入口（自动识别将在下一阶段加入）
-- SQLite 设备本地存储
+人民币仅用于明细的参考换算，汇率来自 Frankfurter。不会自动向 Muse 发送账本、照片或本地统计问答。网络聊天会发送你输入的文字及最近六轮在线对话；清空对话无法撤回已发送的信息。
 
----
+Optional CNY display uses indicative Frankfurter rates. Online chat sends your typed message and up to six recent online turns, never the database, local answers or receipt files automatically. Clearing chat cannot retract messages already sent.
 
-- Record USD income and expenses manually
-- Five expense categories: food, transport, shopping, housing, and other
-- Monthly transactions grouped by date
-- One-tap USD/CNY display switching for transaction amounts using Frankfurter's latest official reference rate
-- Edit, swipe to delete, and undo
-- Monthly totals and expense breakdown chart
-- Camera and photo-library receipt entry point (recognition comes next)
-- Local SQLite storage
+## 本地运行 / Development
 
-## 项目结构 / Project structure
+Flutter 3.50.3 / Dart 3.14；iOS 15+，使用 Xcode 和 Swift Package Manager。在真机运行前，打开 `ios/Runner.xcworkspace` 为 Runner 选择自己的开发团队和可用的 Bundle ID。更新已有安装时保持签名团队与标识符不变，勿卸载旧应用。
 
-三个主要页面分别维护：
+Use the Flutter version pinned in [CI](.github/workflows/flutter.yml). For physical iOS devices select a signing team in Xcode. Preserve the existing app identifier and team for in-place updates.
 
-```text
-lib/pages/entry_page.dart
-lib/pages/transactions_page.dart
-lib/pages/statistics_page.dart
-```
-
-共享数据通过 `LedgerRepository` 和 `LedgerController` 管理。金额以整数美分存储，账目日期以本地 `YYYY-MM-DD` 存储。
-
-## 本地运行 / Run locally
-
-本项目当前固定使用 Flutter 3.35.7，以兼容开发机上的 macOS Ventura 13.7。升级 macOS 后可以迁移到较新的 Flutter stable。
-
-```bash
+```sh
 flutter pub get
 flutter gen-l10n
 flutter analyze
 flutter test
+flutter devices
 flutter run
 ```
 
-iOS开发需要完整 Xcode 15.2或更高版本。正式提交 App Store 前需要升级到满足 Apple 当前 SDK要求的 macOS和Xcode版本。
-
-## 隐私 / Privacy
-
-第一版不包含账号、云同步、银行连接或广告。账目保存在设备本地。小票图片不会复制到应用的持久存储中。
-
-Version 1 has no accounts, cloud sync, bank connections, or advertising. Ledger data stays on the device, and receipt images are not copied into persistent app storage.
-
-货币换算通过无需密钥的 Frankfurter API 获取央行公布的最新日参考汇率。汇率仅供参考，不等于银行、信用卡或兑换机构的实际成交价；断网时应用会优先显示本次运行期间缓存的最近一次成功结果。
-
-Currency conversion uses the keyless Frankfurter API and the latest daily reference rates published by central banks. Rates are indicative rather than executable bank, card, or cash-exchange prices; if the network is unavailable, the app can fall back to the latest successful result cached during the current session.
+- [账目存储 / Storage](lib/data/ledger_repository.dart) · [备份格式 / Backup format](lib/services/ledger_archive.dart) · [Muse 服务 / Proxy](server/README.md)
+- 在 macOS 项目根目录运行 `swift tool/ledger_icons.swift` 可重新生成图标。Run this command on macOS to regenerate both launcher icon sets.
 
 ## 许可证 / License
 
