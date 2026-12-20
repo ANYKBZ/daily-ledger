@@ -19,6 +19,11 @@ void main() {
     });
 
     test('formats signed dollar values', () {
+      expect(MoneyFormatter.parseCents('184467440737095517'), isNull);
+      expect(MoneyFormatter.parseCents('92233720368547758.08'), isNull);
+      const exact = 9007199254740993;
+      expect(MoneyFormatter.parseCents(MoneyFormatter.decimal(exact)), exact);
+      expect(MoneyFormatter.currency(exact), r'$90,071,992,547,409.93');
       expect(MoneyFormatter.currency(1234, signed: true), '+\$12.34');
       expect(MoneyFormatter.currency(-1234, signed: true), '-\$12.34');
     });

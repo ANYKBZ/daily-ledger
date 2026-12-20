@@ -7,13 +7,12 @@ abstract final class MoneyFormatter {
       return null;
     }
     final parts = normalized.split('.');
-    final dollars = int.tryParse(parts.first);
-    if (dollars == null) return null;
     final centsText = parts.length == 1 ? '00' : parts[1].padRight(2, '0');
-    final cents = int.tryParse(centsText);
-    if (cents == null) return null;
-    return dollars * 100 + cents;
+    return int.tryParse('${parts.first}$centsText');
   }
+
+  static String decimal(int cents) =>
+      '${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
 
   static String inputDisplay(String value) {
     if (value.isEmpty) return '\$0';
@@ -21,12 +20,12 @@ abstract final class MoneyFormatter {
   }
 
   static String currency(int cents, {bool signed = false}) {
-    final formatter = NumberFormat.currency(
-      locale: 'en_US',
-      symbol: '\$',
-      decimalDigits: 2,
+    final parts = decimal(cents.abs()).split('.');
+    final grouped = parts.first.replaceAllMapped(
+      RegExp(r'\d(?=(\d{3})+$)'),
+      (m) => '${m[0]},',
     );
-    final value = formatter.format(cents.abs() / 100);
+    final value = '\$$grouped.${parts.last}';
     if (!signed || cents == 0) return value;
     return cents > 0 ? '+$value' : '-$value';
   }

@@ -32,7 +32,7 @@ class _EditTransactionSheetState extends State<EditTransactionSheet> {
   void initState() {
     super.initState();
     _amountController = TextEditingController(
-      text: (widget.transaction.amountCents / 100).toStringAsFixed(2),
+      text: MoneyFormatter.decimal(widget.transaction.amountCents),
     );
     _noteController = TextEditingController(text: widget.transaction.note);
     _type = widget.transaction.type;
