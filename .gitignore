@@ -35,7 +35,17 @@ migrate_working_dir/
 .tooling/
 .env
 .env.*
+*.key
+*.pem
+*.p8
+*.p12
+*.mobileprovision
+*.jks
+*.keystore
+key.properties
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 receipts/
