@@ -1,42 +1,52 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 
-import '../core/app_colors.dart';
 import '../core/formatters.dart';
 import '../l10n/localization_extensions.dart';
 import '../models/ledger_transaction.dart';
 import '../state/ledger_controller.dart';
-import '../widgets/mamba_page_header.dart';
+import '../widgets/page_header.dart';
 
 class EntryPage extends StatefulWidget {
-  const EntryPage({super.key, required this.controller});
+  const EntryPage({
+    super.key,
+    required this.controller,
+    required this.onSettings,
+    required this.onDetails,
+    this.imagePicker,
+  });
 
   final LedgerController controller;
+  final VoidCallback onSettings;
+  final VoidCallback onDetails;
+  final ImagePicker? imagePicker;
 
   @override
   State<EntryPage> createState() => _EntryPageState();
 }
 
 class _EntryPageState extends State<EntryPage> {
-  final _noteController = TextEditingController();
-  final _imagePicker = ImagePicker();
   Timer? _successTimer;
 
   TransactionType _type = TransactionType.expense;
   ExpenseCategory _category = ExpenseCategory.food;
   DateTime _date = DateTools.dateOnly(DateTime.now());
   String _amountText = '';
+  String _note = '';
+  bool _saving = false;
   bool _showSuccessBanner = false;
 
   @override
   void dispose() {
     _successTimer?.cancel();
-    _noteController.dispose();
     super.dispose();
   }
 
@@ -75,7 +85,38 @@ class _EntryPageState extends State<EntryPage> {
       firstDate: DateTime(2000),
       lastDate: DateTools.dateOnly(DateTime.now()),
     );
-    if (selected != null) setState(() => _date = selected);
+    if (mounted && selected != null) setState(() => _date = selected);
+  }
+
+  Future<void> _editNote() async {
+    var draft = _note;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(context.l10n.entryNote),
+        content: TextFormField(
+          initialValue: _note,
+          autofocus: true,
+          maxLength: 100,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(hintText: context.l10n.note),
+          onChanged: (value) => draft = value,
+          onFieldSubmitted: (value) => Navigator.pop(context, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, draft),
+            child: Text(MaterialLocalizations.of(context).okButtonLabel),
+          ),
+        ],
+      ),
+    );
+    if (mounted && value != null) setState(() => _note = value.trim());
   }
 
   Future<void> _openPhotoMenu() async {
@@ -104,19 +145,19 @@ class _EntryPageState extends State<EntryPage> {
     if (source == null || !mounted) return;
 
     try {
-      final image = await _imagePicker.pickImage(
+      final image = await (widget.imagePicker ?? ImagePicker()).pickImage(
         source: source,
         imageQuality: 88,
         maxWidth: 1800,
+        requestFullMetadata: false,
       );
-      if (image == null || !mounted) return;
-      await _showPhotoPreview(image);
-      if (source == ImageSource.camera) {
-        try {
-          await File(image.path).delete();
-        } on FileSystemException {
-          // The picker may already have cleaned its temporary file.
-        }
+      if (image == null) return;
+      final preview = FileImage(File(image.path));
+      try {
+        if (mounted) await _showPhotoPreview(preview);
+      } finally {
+        PaintingBinding.instance.imageCache.evict(preview);
+        _removePickerCopy(preview.file);
       }
     } on PlatformException {
       if (!mounted) return;
@@ -126,11 +167,32 @@ class _EntryPageState extends State<EntryPage> {
     }
   }
 
-  Future<void> _showPhotoPreview(XFile image) async {
-    await showDialog<void>(
+  static void _removePickerCopy(File file) {
+    // iOS creates image_picker_* copies for both the camera and the library.
+    // Desktop pickers can return original files, even in a shared temp folder.
+    final iosCopy =
+        defaultTargetPlatform == TargetPlatform.iOS &&
+        p.basename(file.path).startsWith('image_picker_');
+    if (!iosCopy && !Platform.isAndroid) return;
+    try {
+      if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return;
+      }
+      final temporary = Directory.systemTemp.resolveSymbolicLinksSync();
+      final resolved = file.resolveSymbolicLinksSync();
+      if (p.isWithin(temporary, resolved)) file.deleteSync();
+    } on FileSystemException {
+      // The picker may already have removed its copy.
+    }
+  }
+
+  Future<void> _showPhotoPreview(FileImage image) async {
+    final route = DialogRoute<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(dialogContext.l10n.photoPreviewTitle),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -138,7 +200,12 @@ class _EntryPageState extends State<EntryPage> {
               borderRadius: BorderRadius.circular(16),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 260),
-                child: Image.file(File(image.path), fit: BoxFit.contain),
+                child: Image(
+                  image: image,
+                  fit: BoxFit.contain,
+                  errorBuilder: (context, error, stack) =>
+                      Text(context.l10n.cameraUnavailable),
+                ),
               ),
             ),
             const SizedBox(height: 16),
@@ -157,31 +224,45 @@ class _EntryPageState extends State<EntryPage> {
         ],
       ),
     );
+    // Unlike showDialog's pop result, completed also resolves on disposal of
+    // the whole navigator, and only after the preview stops using the file.
+    unawaited(Navigator.of(context).push(route));
+    await route.completed;
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final cents = MoneyFormatter.parseCents(_amountText);
     if (cents == null || cents <= 0) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.invalidAmount)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.l10n.invalidAmount)));
       return;
     }
 
-    await widget.controller.add(
-      type: _type,
-      amountCents: cents,
-      category: _category,
-      date: _date,
-      note: _noteController.text,
-    );
+    setState(() => _saving = true);
+    try {
+      await widget.controller.add(
+        type: _type,
+        amountCents: cents,
+        category: _category,
+        date: _date,
+        note: _note,
+      );
+    } on Exception {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(context.l10n.entrySaveError)));
+      return;
+    }
     if (!mounted) return;
     setState(() {
+      _saving = false;
       _type = TransactionType.expense;
       _category = ExpenseCategory.food;
       _date = DateTools.dateOnly(DateTime.now());
       _amountText = '';
-      _noteController.clear();
+      _note = '';
       _showSuccessBanner = true;
     });
     _successTimer?.cancel();
@@ -192,71 +273,18 @@ class _EntryPageState extends State<EntryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-    final categories = ExpenseCategory.values
-        .where((category) => category != ExpenseCategory.income)
-        .toList(growable: false);
-
-    final accent = _type == TransactionType.expense
-        ? AppColors.expense
-        : AppColors.income;
-
     return SafeArea(
       child: Stack(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      MambaPageHeader(
-                        title: context.l10n.appName,
-                        subtitle: context.l10n.mambaTagline,
-                      ),
-                      const SizedBox(height: 16),
-                      _TransactionTypeSelector(
-                        type: _type,
-                        onChanged: (type) => setState(() => _type = type),
-                      ),
-                      const SizedBox(height: 14),
-                      _AmountPanel(
-                        amountText: _amountText,
-                        type: _type,
-                        accent: accent,
-                        onPhotoPressed: _openPhotoMenu,
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        context.l10n.category,
-                        style: textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      _CategorySelector(
-                        type: _type,
-                        categories: categories,
-                        selected: _category,
-                        onSelected: (category) =>
-                            setState(() => _category = category),
-                      ),
-                      const SizedBox(height: 16),
-                      _EntryDetailsCard(
-                        date: _date,
-                        noteController: _noteController,
-                        onChooseDate: _chooseDate,
-                      ),
-                      const SizedBox(height: 14),
-                      _NumberPad(onKey: _pressKey),
-                    ],
-                  ),
-                ),
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: AbsorbPointer(
+                absorbing: _saving,
+                child: LayoutBuilder(builder: _buildForm),
               ),
-              _SaveBar(accent: accent, onSave: _save),
-            ],
+            ),
           ),
           Positioned(
             top: 10,
@@ -266,6 +294,106 @@ class _EntryPageState extends State<EntryPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildForm(BuildContext context, BoxConstraints constraints) {
+    final compact = constraints.maxHeight < 660;
+    final gap = compact ? 8.0 : 16.0;
+    final saveHeight = compact ? 48.0 : 52.0;
+    final bottom = compact ? 8.0 : 22.0;
+    final form = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        PageHeader(
+          title: context.l10n.entryTitle,
+          onSettings: widget.onSettings,
+        ),
+        if (!compact) const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: _TransactionTypeSelector(
+            type: _type,
+            onChanged: (type) => setState(() => _type = type),
+          ),
+        ),
+        Expanded(
+          child: _AmountPanel(
+            amountText: _amountText,
+            onPhotoPressed: _openPhotoMenu,
+          ),
+        ),
+        _CategorySelector(
+          compact: compact,
+          selected: _type == TransactionType.income
+              ? ExpenseCategory.income
+              : _category,
+          onSelected: (category) => setState(() => _category = category),
+        ),
+        SizedBox(height: gap),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: _EntryDetailsCard(
+            date: _date,
+            note: _note,
+            onChooseDate: _chooseDate,
+            onEditNote: _editNote,
+            onDetails: widget.onDetails,
+          ),
+        ),
+        SizedBox(height: gap),
+        Expanded(
+          flex: compact ? 3 : 2,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _NumberPad(onKey: _pressKey),
+          ),
+        ),
+      ],
+    );
+
+    // Scroll only in landscape or when the system keyboard shortens the page.
+    // Keep the save action outside that area, even on the smallest phones.
+    final available = constraints.maxHeight - gap - saveHeight - bottom;
+    const minimumFormHeight = 500.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: available >= minimumFormHeight
+              ? form
+              : SingleChildScrollView(
+                  child: SizedBox(height: minimumFormHeight, child: form),
+                ),
+        ),
+        Padding(
+          key: const Key('save-action-bar'),
+          padding: EdgeInsets.fromLTRB(16, gap, 16, bottom),
+          child: SizedBox(
+            height: saveHeight,
+            child: FilledButton(
+              key: const Key('save-transaction'),
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _saving ? null : _save,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  context.l10n.saveTransaction,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -278,284 +406,197 @@ class _TransactionTypeSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.divider),
-      ),
+    final colors = Theme.of(context).colorScheme;
+    final radius = BorderRadius.circular(14);
+    return Material(
+      color: colors.surfaceContainerHighest,
+      borderRadius: radius,
       child: Row(
         children: [
-          Expanded(
-            child: _TypeButton(
-              key: const Key('expense-type'),
-              selected: type == TransactionType.expense,
-              label: context.l10n.expense,
-              icon: Icons.arrow_upward_rounded,
-              color: AppColors.expense,
-              onTap: () => onChanged(TransactionType.expense),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _TypeButton(
-              key: const Key('income-type'),
-              selected: type == TransactionType.income,
-              label: context.l10n.income,
-              icon: Icons.arrow_downward_rounded,
-              color: AppColors.income,
-              onTap: () => onChanged(TransactionType.income),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TypeButton extends StatelessWidget {
-  const _TypeButton({
-    super.key,
-    required this.selected,
-    required this.label,
-    required this.icon,
-    required this.color,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final String label;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? color : Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 20,
-                color: selected ? Colors.white : AppColors.mutedText,
-              ),
-              const SizedBox(width: 7),
-              Text(
-                label,
-                style: TextStyle(
-                  color: selected ? Colors.white : AppColors.text,
-                  fontWeight: FontWeight.w800,
+          for (final option in [
+            TransactionType.expense,
+            TransactionType.income,
+          ])
+            Expanded(
+              child: Semantics(
+                selected: option == type,
+                button: true,
+                child: Material(
+                  color: option == type ? colors.primary : Colors.transparent,
+                  borderRadius: radius,
+                  child: InkWell(
+                    key: Key('${option.name}-type'),
+                    borderRadius: radius,
+                    onTap: () => onChanged(option),
+                    child: SizedBox(
+                      height: 44,
+                      child: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            option == TransactionType.expense
+                                ? context.l10n.expense
+                                : context.l10n.income,
+                            style: TextStyle(
+                              color: option == type
+                                  ? colors.onPrimary
+                                  : colors.onSurface,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
   }
 }
 
 class _AmountPanel extends StatelessWidget {
-  const _AmountPanel({
-    required this.amountText,
-    required this.type,
-    required this.accent,
-    required this.onPhotoPressed,
-  });
+  const _AmountPanel({required this.amountText, required this.onPhotoPressed});
 
   final String amountText;
-  final TransactionType type;
-  final Color accent;
   final VoidCallback onPhotoPressed;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 14, 12, 18),
-      decoration: BoxDecoration(
-        color: Color.alphaBlend(accent.withAlpha(22), AppColors.surface),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: accent.withAlpha(70)),
-      ),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: accent.withAlpha(28),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  type == TransactionType.expense
-                      ? context.l10n.expense
-                      : context.l10n.income,
-                  style: TextStyle(color: accent, fontWeight: FontWeight.w800),
-                ),
-              ),
-              const Spacer(),
-              IconButton.filled(
-                key: const Key('receipt-photo-button'),
-                tooltip: context.l10n.photoRecord,
-                onPressed: onPhotoPressed,
-                style: IconButton.styleFrom(
-                  backgroundColor: AppColors.surface,
-                  foregroundColor: AppColors.primary,
-                ),
-                icon: const Icon(Icons.document_scanner_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
+    final colors = Theme.of(context).colorScheme;
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 74, vertical: 4),
+          child: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               MoneyFormatter.inputDisplay(amountText),
               key: const Key('amount-display'),
-              style: Theme.of(context).textTheme.displayMedium?.copyWith(
-                color: accent,
-                fontWeight: FontWeight.w900,
-                letterSpacing: -1.5,
+              style: TextStyle(
+                color: colors.onSurface,
+                fontSize: 58,
+                height: 1.1,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1.6,
               ),
             ),
           ),
-          const SizedBox(height: 3),
-          Text(
-            context.l10n.amount,
-            style: const TextStyle(
-              color: AppColors.mutedText,
-              fontWeight: FontWeight.w600,
+        ),
+        Positioned(
+          right: 20,
+          child: IconButton(
+            key: const Key('receipt-photo-button'),
+            tooltip: context.l10n.photoRecord,
+            onPressed: onPhotoPressed,
+            style: IconButton.styleFrom(
+              minimumSize: const Size.square(48),
+              backgroundColor: colors.surfaceContainerLow,
+              foregroundColor: colors.onSurface,
+              side: BorderSide(color: colors.outlineVariant),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(15),
+              ),
             ),
+            icon: const Icon(CupertinoIcons.camera, size: 28),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
 
 class _CategorySelector extends StatelessWidget {
   const _CategorySelector({
-    required this.type,
-    required this.categories,
     required this.selected,
+    required this.compact,
     required this.onSelected,
   });
 
-  final TransactionType type;
-  final List<ExpenseCategory> categories;
   final ExpenseCategory selected;
+  final bool compact;
   final ValueChanged<ExpenseCategory> onSelected;
 
+  static const _icons = {
+    ExpenseCategory.food: Icons.restaurant_outlined,
+    ExpenseCategory.transport: Icons.directions_bus_outlined,
+    ExpenseCategory.shopping: CupertinoIcons.cart,
+    ExpenseCategory.housing: CupertinoIcons.house,
+    ExpenseCategory.other: CupertinoIcons.ellipsis,
+    ExpenseCategory.income: CupertinoIcons.money_dollar_circle,
+  };
+
   @override
   Widget build(BuildContext context) {
-    if (type == TransactionType.income) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: SizedBox(
-          width: 72,
-          child: _CategoryTile(
-            selected: true,
-            category: ExpenseCategory.income,
-            color: AppColors.income,
-            onTap: () {},
-          ),
-        ),
-      );
-    }
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var index = 0; index < categories.length; index++) ...[
-          if (index > 0) const SizedBox(width: 4),
-          Expanded(
-            child: _CategoryTile(
-              selected: selected == categories[index],
-              category: categories[index],
-              color: AppColors.categoryColors[index],
-              onTap: () => onSelected(categories[index]),
-            ),
-          ),
+    final colors = Theme.of(context).colorScheme;
+    final income = selected == ExpenseCategory.income;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (final category in _icons.keys)
+            if (income == (category == ExpenseCategory.income))
+              Flexible(
+                child: Semantics(
+                  selected: selected == category,
+                  button: !income,
+                  child: InkWell(
+                    key: Key('category-${category.name}'),
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: income ? null : () => onSelected(category),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: compact ? 68 : 84,
+                      child: Column(
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: compact ? 44 : 56,
+                            height: compact ? 44 : 56,
+                            decoration: BoxDecoration(
+                              color: colors.surfaceContainerHighest,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: selected == category && !income
+                                    ? colors.primary
+                                    : Colors.transparent,
+                                width: 2,
+                              ),
+                            ),
+                            child: Icon(
+                              _icons[category],
+                              size: compact ? 24 : 28,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                category.label(context.l10n),
+                                style: TextStyle(
+                                  color: colors.onSurface,
+                                  fontSize: 16,
+                                  fontWeight: selected == category
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
         ],
-      ],
-    );
-  }
-}
-
-class _CategoryTile extends StatelessWidget {
-  const _CategoryTile({
-    required this.selected,
-    required this.category,
-    required this.color,
-    required this.onTap,
-  });
-
-  final bool selected;
-  final ExpenseCategory category;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                color: selected ? color : AppColors.surface,
-                shape: BoxShape.circle,
-                border: Border.all(color: selected ? color : AppColors.divider),
-                boxShadow: selected
-                    ? [
-                        BoxShadow(
-                          color: color.withAlpha(45),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ]
-                    : null,
-              ),
-              child: Icon(
-                category.icon,
-                size: 21,
-                color: selected ? Colors.white : AppColors.primary,
-              ),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              category.label(context.l10n),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: selected ? AppColors.text : AppColors.mutedText,
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -564,104 +605,117 @@ class _CategoryTile extends StatelessWidget {
 class _EntryDetailsCard extends StatelessWidget {
   const _EntryDetailsCard({
     required this.date,
-    required this.noteController,
+    required this.note,
     required this.onChooseDate,
+    required this.onEditNote,
+    required this.onDetails,
   });
 
   final DateTime date;
-  final TextEditingController noteController;
+  final String note;
   final VoidCallback onChooseDate;
+  final VoidCallback onEditNote;
+  final VoidCallback onDetails;
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Column(
-        children: [
-          InkWell(
-            onTap: onChooseDate,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.calendar_today_rounded,
-                    size: 20,
-                    color: AppColors.primary,
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    context.l10n.date,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const Spacer(),
-                  Text(
-                    DateFormat.yMMMd(
-                      Localizations.localeOf(context).toLanguageTag(),
-                    ).format(date),
-                    style: const TextStyle(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  const Icon(
-                    Icons.chevron_right_rounded,
-                    color: AppColors.mutedText,
-                  ),
-                ],
-              ),
+    final colors = Theme.of(context).colorScheme;
+    final now = DateTime.now();
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    final dateLabel = DateUtils.isSameDay(date, now)
+        ? context.l10n.entryToday
+        : (date.year == now.year
+                  ? DateFormat.Md(locale)
+                  : DateFormat.yMd(locale))
+              .format(date);
+    const divider = VerticalDivider(indent: 13, endIndent: 13, width: 1);
+    return _EntrySurface(
+      radius: 16,
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          children: [
+            _DetailButton(
+              key: const Key('entry-date'),
+              icon: CupertinoIcons.calendar,
+              label: dateLabel,
+              onTap: onChooseDate,
             ),
-          ),
-          const Divider(height: 1),
-          TextField(
-            controller: noteController,
-            maxLength: 100,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              hintText: context.l10n.note,
-              prefixIcon: const Icon(Icons.edit_note_rounded),
-              counterText: '',
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
+            divider,
+            _DetailButton(
+              key: const Key('entry-note'),
+              icon: CupertinoIcons.pencil,
+              label: note.isEmpty ? context.l10n.entryNote : note,
+              onTap: onEditNote,
+              truncate: note.isNotEmpty,
             ),
-          ),
-        ],
+            divider,
+            _DetailButton(
+              key: const Key('entry-details'),
+              label: context.l10n.entryDetails,
+              color: colors.primary,
+              onTap: onDetails,
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _SaveBar extends StatelessWidget {
-  const _SaveBar({required this.accent, required this.onSave});
+class _DetailButton extends StatelessWidget {
+  const _DetailButton({
+    super.key,
+    this.icon,
+    this.color,
+    this.truncate = false,
+    required this.label,
+    required this.onTap,
+  });
 
-  final Color accent;
-  final VoidCallback onSave;
+  final IconData? icon;
+  final Color? color;
+  final String label;
+  final VoidCallback onTap;
+  final bool truncate;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      key: const Key('save-action-bar'),
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.divider)),
+    final text = Text(
+      label,
+      overflow: TextOverflow.ellipsis,
+      maxLines: 1,
+      style: TextStyle(
+        color: color ?? Theme.of(context).colorScheme.onSurface,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
       ),
-      child: FilledButton.icon(
-        key: const Key('save-transaction'),
-        onPressed: onSave,
-        icon: const Icon(Icons.add_rounded),
-        label: Text(context.l10n.saveTransaction),
-        style: FilledButton.styleFrom(
-          backgroundColor: accent,
-          foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(54),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(17),
+    );
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 6,
+            children: [
+              if (icon != null)
+                Icon(
+                  icon,
+                  size: 21,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              Flexible(
+                child: truncate
+                    ? text
+                    : FittedBox(fit: BoxFit.scaleDown, child: text),
+              ),
+              if (icon == null)
+                Icon(CupertinoIcons.chevron_forward, size: 16, color: color),
+            ],
           ),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
         ),
       ),
     );
@@ -686,9 +740,9 @@ class _SavedBanner extends StatelessWidget {
           opacity: visible ? 1 : 0,
           duration: const Duration(milliseconds: 140),
           child: Material(
-            color: AppColors.income,
+            color: Theme.of(context).colorScheme.primary,
             elevation: 8,
-            shadowColor: AppColors.primaryDark.withAlpha(65),
+            shadowColor: Theme.of(context).colorScheme.shadow.withAlpha(65),
             borderRadius: BorderRadius.circular(16),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -697,11 +751,13 @@ class _SavedBanner extends StatelessWidget {
                 children: [
                   const Icon(Icons.check_circle_rounded, color: Colors.white),
                   const SizedBox(width: 9),
-                  Text(
-                    context.l10n.saved,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
+                  Flexible(
+                    child: Text(
+                      context.l10n.saved,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ],
@@ -721,59 +777,87 @@ class _NumberPad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0'];
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 3,
-      childAspectRatio: 2.2,
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
+    final colors = Theme.of(context).colorScheme;
+    const rows = [
+      ['1', '2', '3'],
+      ['4', '5', '6'],
+      ['7', '8', '9'],
+      ['.', '0', 'backspace'],
+    ];
+    return Column(
+      spacing: 6,
       children: [
-        for (final keyValue in keys)
-          _KeypadButton(
-            key: Key('keypad-$keyValue'),
-            onPressed: () => onKey(keyValue),
-            child: Text(
-              keyValue,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w800,
-              ),
+        for (final row in rows)
+          Expanded(
+            child: Row(
+              spacing: 6,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final value in row)
+                  Expanded(
+                    child: _EntrySurface(
+                      key: Key('keypad-$value'),
+                      radius: 12,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => onKey(value),
+                        child: Center(
+                          child: value == 'backspace'
+                              ? Icon(
+                                  CupertinoIcons.delete_left,
+                                  semanticLabel: context.l10n.entryBackspace,
+                                  color: colors.onSurface,
+                                  size: 28,
+                                )
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    value,
+                                    style: TextStyle(
+                                      color: colors.onSurface,
+                                      fontWeight: FontWeight.w500,
+                                      fontSize: 29,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
-        _KeypadButton(
-          key: const Key('keypad-backspace'),
-          onPressed: () => onKey('backspace'),
-          child: const Icon(Icons.backspace_outlined, color: AppColors.primary),
-        ),
       ],
     );
   }
 }
 
-class _KeypadButton extends StatelessWidget {
-  const _KeypadButton({
-    super.key,
-    required this.onPressed,
-    required this.child,
-  });
+class _EntrySurface extends StatelessWidget {
+  const _EntrySurface({super.key, required this.radius, required this.child});
 
-  final VoidCallback onPressed;
+  final double radius;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppColors.divider),
+    final colors = Theme.of(context).colorScheme;
+    final borderRadius = BorderRadius.circular(radius);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: [
+          BoxShadow(
+            color: colors.shadow.withAlpha(24),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onPressed,
-        child: Center(child: child),
+      child: Material(
+        borderRadius: borderRadius,
+        color: colors.surfaceContainerLow,
+        child: child,
       ),
     );
   }

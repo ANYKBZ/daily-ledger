@@ -1,113 +1,98 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
-import 'app_colors.dart';
+enum Accent { blue, teal, graphite }
+
+enum AppFont { system, serif }
 
 abstract final class AppTheme {
-  static ThemeData get light {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.primary,
-      brightness: Brightness.light,
-      surface: AppColors.surface,
-      error: AppColors.expense,
-    );
-
+  static ThemeData build(Brightness brightness, Accent accent, AppFont font) {
+    final dark = brightness == Brightness.dark;
+    final foreground = dark ? Colors.white : Colors.black;
+    final background = dark ? Colors.black : Colors.white;
+    final panel = dark ? const Color(0xff1c1c1e) : Colors.white;
+    final grouped = Color(dark ? 0xff121214 : 0xfff2f2f7);
+    final soft = Color(dark ? 0xff2c2c2e : 0xfff0f0f4);
+    final divider = Color(dark ? 0xff38383a : 0xffe0e0e5);
+    final primary = switch (accent) {
+      Accent.blue => Color(dark ? 0xff0a84ff : 0xff007aff),
+      Accent.teal => Color(dark ? 0xff36bfac : 0xff00786c),
+      Accent.graphite => Color(dark ? 0xffc6c6ce : 0xff323238),
+    };
+    final onPrimary = dark && accent != Accent.blue
+        ? Colors.black
+        : Colors.white;
+    final scheme =
+        ColorScheme.fromSeed(
+          seedColor: primary,
+          brightness: brightness,
+        ).copyWith(
+          primary: primary,
+          onPrimary: onPrimary,
+          secondary: primary,
+          onSecondary: onPrimary,
+          surface: background,
+          onSurface: foreground,
+          surfaceContainerLow: panel,
+          surfaceContainerLowest: background,
+          surfaceContainer: grouped,
+          surfaceContainerHigh: soft,
+          surfaceContainerHighest: soft,
+          surfaceTint: Colors.transparent,
+          outlineVariant: divider,
+          onSurfaceVariant: Color(dark ? 0xffb3b3ba : 0xff626269),
+          primaryContainer: Color.alphaBlend(
+            primary.withValues(alpha: 0.12),
+            background,
+          ),
+          onPrimaryContainer: primary,
+          secondaryContainer: primary,
+          onSecondaryContainer: onPrimary,
+          error: Color(dark ? 0xffff6961 : 0xffc02d28),
+        );
     return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.light,
       colorScheme: scheme,
-      scaffoldBackgroundColor: AppColors.background,
-      textTheme: ThemeData.light().textTheme.apply(
-        bodyColor: AppColors.text,
-        displayColor: AppColors.text,
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.background,
-        foregroundColor: AppColors.text,
-        elevation: 0,
+      scaffoldBackgroundColor: background,
+      fontFamily: font == AppFont.system ? null : 'Georgia',
+      fontFamilyFallback: font == AppFont.system
+          ? null
+          : const ['Songti SC', 'serif'],
+      dividerColor: divider,
+      appBarTheme: AppBarTheme(
+        backgroundColor: background,
+        foregroundColor: foreground,
         centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
       ),
-      cardTheme: const CardThemeData(
-        color: AppColors.surface,
-        elevation: 1,
-        shadowColor: Color(0x14552583),
+      cardTheme: CardThemeData(
+        color: panel,
         margin: EdgeInsets.zero,
+        shadowColor: Colors.black.withValues(alpha: .15),
+        elevation: dark ? 0 : 2,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(22)),
-          side: BorderSide(color: AppColors.divider),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: divider, width: 0.5),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: AppColors.surface,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: AppColors.divider),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
-        ),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: AppColors.primaryDark,
-        indicatorColor: AppColors.gold,
-        height: 76,
-        elevation: 0,
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            color: states.contains(WidgetState.selected)
-                ? AppColors.primaryDark
-                : Colors.white70,
-          ),
-        ),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            color: states.contains(WidgetState.selected)
-                ? AppColors.gold
-                : Colors.white70,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w800
-                : FontWeight.w500,
-          ),
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: AppColors.gold,
-          foregroundColor: AppColors.primaryDark,
-          textStyle: const TextStyle(fontWeight: FontWeight.w800),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.primary,
-          side: const BorderSide(color: AppColors.primary),
-        ),
-      ),
-      segmentedButtonTheme: SegmentedButtonThemeData(
-        style: ButtonStyle(
-          foregroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? Colors.white
-                : AppColors.primary,
-          ),
-          backgroundColor: WidgetStateProperty.resolveWith(
-            (states) => states.contains(WidgetState.selected)
-                ? AppColors.primary
-                : AppColors.surface,
-          ),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: AppColors.primary),
+          minimumSize: const Size(44, 48),
+          textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(15),
           ),
         ),
       ),
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: AppColors.mambaBlack,
       ),
     );
   }

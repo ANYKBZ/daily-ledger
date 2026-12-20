@@ -1,0 +1,4 @@
+"CFBundleDisplayName" = "收支本";
+"NSFaceIDUsageDescription" = "启用应用锁或解锁账本时，收支本使用面容 ID 验证你的身份。";
+"NSCameraUsageDescription" = "收支本使用相机拍摄小票。";
+"NSPhotoLibraryUsageDescription" = "收支本使用相册选取小票照片。";

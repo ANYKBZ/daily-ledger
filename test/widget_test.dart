@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shou_zhi_ben/app.dart';
 import 'package:shou_zhi_ben/models/exchange_rate_quote.dart';
@@ -24,12 +24,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('收支本'), findsOneWidget);
-    expect(find.text('MAMBA MODE'), findsOneWidget);
-    expect(find.text('8  •  24'), findsOneWidget);
+    expect(find.text('记一笔'), findsOneWidget);
     expect(find.text('记账'), findsOneWidget);
     expect(find.text('明细'), findsOneWidget);
-    expect(find.text('统计'), findsOneWidget);
+    expect(find.text('Muse'), findsOneWidget);
+    expect(find.text('报告'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('记账')).dx,
+      lessThan(tester.getCenter(find.text('Muse')).dx),
+    );
 
     for (final key in ['1', '2', '.', '3', '4']) {
       final keyFinder = find.byKey(Key('keypad-$key'));
@@ -61,10 +64,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('-\$12.34'), findsOneWidget);
 
-    await tester.tap(find.text('统计'));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Muse'));
+    await tester.pumpAndSettle();
+    expect(find.text('Muse AI'), findsOneWidget);
+    await tester.tap(find.text('报告'));
     await tester.pumpAndSettle();
     expect(find.text('\$12.34'), findsWidgets);
-    expect(find.text('餐饮'), findsOneWidget);
+    expect(find.text('餐饮'), findsWidgets);
   });
 
   testWidgets('receipt button exposes camera and photo library choices', (
